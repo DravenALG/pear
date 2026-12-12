@@ -293,3 +293,32 @@ def test_an_action_ends_once_the_readings_are_no_longer_finite(env, controller):
 
     assert controller.move(LIFT) == "diverged"
     assert len(env.actions) == 2
+
+
+def test_external_runner_matches_blocking_controller():
+    direct, external = Env(), Env()
+    expected = MotionController(direct, direct.observation(), 0.04)
+    actual = MotionController(external, external.observation(), 0.04)
+    direct.floor = external.floor = 0.18
+    direct.grip_stop = external.grip_stop = 0.6
+    for action in (
+        ZERO,
+        LIFT,
+        {**ZERO, "arm": {**ZERO["arm"], "z": -12.0, "yaw": 0.4}},
+        {**ZERO, "gripper": {"width": -8.0}},
+        LIFT,
+        {**ZERO, "gripper": {"width": 8.0}},
+    ):
+        outcome = expected.move(action)
+        motion = actual.move_steps(action)
+        frame = next(motion)
+        while True:
+            observation, *_ = external.step(torch.tensor([frame], dtype=torch.float32))
+            try:
+                frame = motion.send(observation)
+            except StopIteration as done:
+                assert done.value == outcome
+                break
+        assert actual.state() == expected.state()
+        assert external.actions == direct.actions
+        assert external.ik_dampings == direct.ik_dampings

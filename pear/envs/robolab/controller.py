@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from typing import Any
 
 import numpy as np
@@ -62,6 +62,15 @@ class MotionController:
     SLERP_LINEAR_DOT = 0.9995  # orientations this close (the cosine of half their angle) interpolate linearly
     GIMBAL_LOCK_TOL = 1e-9  # sin(pitch) this close to +-1: roll and yaw turn about one axis
 
+    @classmethod
+    def from_env(cls, env: Any, observation: dict[str, Any]) -> MotionController:
+        """Measure the table top relative to the robot root once after reset."""
+        from robolab.core.world.world_state import get_world
+
+        corners, _ = get_world(env).get_bbox("table", env_id=0)
+        root_z = float(env.scene["robot"].data.root_pos_w[0, 2] - env.scene.env_origins[0, 2])
+        return cls(env, observation, max(float(corner[2]) for corner in corners) - root_z)
+
     def __init__(self, env: Any, observation: dict[str, Any], table_height_m: float) -> None:
         self.env = env  # the episode's RobolabEnv, reset
         self.observation = observation  # its last observation
@@ -83,6 +92,26 @@ class MotionController:
         """Carries out the model's ``action`` from the robot as it is now and returns "reached", "stopped" (the arm or
         the gripper stopped short), "done" (the episode ended in it) or "diverged" (the readings stopped being
         finite in it)."""
+        import torch
+
+        motion = self.move_steps(action)
+        command = next(motion)
+        while True:
+            native_action = torch.tensor([command], dtype=torch.float32, device=self.env.device)
+            try:
+                observation, _, _, _, _ = self.env.step(native_action)
+            except torch.linalg.LinAlgError:
+                return "diverged"
+            try:
+                command = motion.send(observation)
+            except StopIteration as finished:
+                return finished.value
+
+    def move_steps(self, action: dict[str, dict[str, float]]) -> Generator[list[float], dict[str, Any], str]:
+        """Yield one absolute-IK command at a time. Send the measured observation after each environment step.
+
+        The return value is the motion outcome. An external runner may close the generator on episode termination.
+        """
         quantities = self._measured_quantities()
         is_moved = any(float(v) != 0.0 for v in action["arm"].values())
         is_turned = any(float(action["arm"][quantity]) != 0.0 for quantity in ("roll", "pitch", "yaw"))
@@ -138,8 +167,9 @@ class MotionController:
                     waypoint = self.interpolate(start, goal, waypoint_number / waypoint_n)
                 self.link_target = self.link_pose_of_tool(waypoint)
 
-            if not self._step():
-                return "diverged"
+            is_straight = float(self.robot.data.joint_pos[0, self.elbow_index]) > self.ELBOW_STRAIGHT_RAD
+            self.ik_params["lambda_val"] = self.IK_DAMPING_STRAIGHT if is_straight else self.IK_DAMPING
+            self.observation = yield [*self.link_target, self.grip_command]
             if self.env.all_terminated:
                 return "done"
             if not self._is_finite():
@@ -205,27 +235,6 @@ class MotionController:
             part: {quantity: round(v, self.DECIMAL_N_BY_QUANTITY[quantity]) + 0.0 for quantity, v in values.items()}
             for part, values in quantities.items()
         }
-
-    def _step(self) -> bool:
-        """One control step of RoboLab's DROID absolute-IK action (base_link's target pose and the gripper's command):
-        False when the physics diverged within it."""
-        import torch
-
-        is_straight = float(self.robot.data.joint_pos[0, self.elbow_index]) > self.ELBOW_STRAIGHT_RAD
-        self.ik_params["lambda_val"] = self.IK_DAMPING_STRAIGHT if is_straight else self.IK_DAMPING
-        native_action = torch.tensor(
-            [[*self.link_target, self.grip_command]], dtype=torch.float32, device=self.env.device
-        )
-
-        try:
-            self.observation, _, _, _, _ = self.env.step(native_action)
-        except torch.linalg.LinAlgError:
-            # Isaac Lab's damped least squares inverts J J^T + lambda^2 I, invertible for every finite Jacobian: a
-            # failed inverse is the articulation's state gone non-finite within the step's physics substeps, the
-            # divergence _is_finite reads after a step
-            return False
-
-        return True
 
     def _is_finite(self) -> bool:
         """Whether every reading the controller and the model use is finite."""

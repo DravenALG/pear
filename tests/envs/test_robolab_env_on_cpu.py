@@ -71,7 +71,7 @@ class OfficialEnv:
         self.calls.append("close")
 
 
-class Controller:
+class Controller(robolab_env.MotionController):
     """MotionController as RoboLabEnv calls it: each move ends with ``outcome``, each state is a new reading."""
 
     outcome = "reached"

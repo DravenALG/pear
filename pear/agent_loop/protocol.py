@@ -10,6 +10,7 @@ class JsonBlockProtocol:
     """The conversation a family holds with the model, the same in a simulated episode and on a robot: its system
     prompt, a turn's text and the action an answer's json block gives."""
 
+    REMINDER = "The current camera frames follow. End your response with one json block containing the next action."
     JSON_BLOCK_PATTERN = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)  # a fenced json block and its object
 
     @staticmethod

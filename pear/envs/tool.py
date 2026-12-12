@@ -28,7 +28,7 @@ class EnvironmentTool(BaseTool):
     # the episode's task
     SYSTEM_PROMPT_TEMPLATE = Path(__file__).with_name("system_prompt.md").read_text()
     # repeated every turn: without it the model drops the json block
-    REMINDER = "The current camera frames follow. End your response with one json block containing the next action."
+    REMINDER = JsonBlockProtocol.REMINDER
 
     def __init__(self, config: dict, tool_schema: OpenAIFunctionToolSchema | None = None) -> None:
         # one instance per agent-loop process (PEAR's trainer config keeps verl's dataset from building the tools on

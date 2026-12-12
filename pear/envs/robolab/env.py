@@ -84,7 +84,6 @@ class RoboLabEnv(StatefulEnv):
         action, and returns the result of its initial observation."""
         import robolab.constants
         from robolab.core.environments.runtime import create_env
-        from robolab.core.world.world_state import get_world
         from robolab.registrations.droid.auto_env_registrations_abs_ik import auto_register_droid_abs_ik_envs
 
         # the env config's recorder (data.hdf5) and create_env (env_cfg.json) write into RoboLab's output directory
@@ -96,11 +95,7 @@ class RoboLabEnv(StatefulEnv):
         self.env.reset()
         observation, _ = self.env.reset()  # (run_episode resets twice)
 
-        # the table top stands at different heights above the robot's root from scene to scene: its top is that of
-        # RoboLab's bounding box of the table, as its placement checks measure a surface
-        corners, _ = get_world(self.env).get_bbox("table", env_id=0)
-        root_z = float(self.env.scene["robot"].data.root_pos_w[0, 2] - self.env.scene.env_origins[0, 2])
-        self.controller = MotionController(self.env, observation, max(float(corner[2]) for corner in corners) - root_z)
+        self.controller = MotionController.from_env(self.env, observation)
 
         return self._result(None, None)
 
